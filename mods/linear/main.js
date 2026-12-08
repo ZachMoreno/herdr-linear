@@ -326,14 +326,15 @@ export default class Linear extends View {
 
   // ---- drawing: the list ----
 
+  // Each issue once: the agent's pinned list first, then this worktree's, then the rest.
   shown() {
-    const mine = new Set(this.branchIssues.map((i) => i.identifier));
-    if (this.scope === "worktree") return { top: this.branchIssues.filter((i) => !["completed", "canceled"].includes(i.state.type)), rest: [], done: this.branchIssues.filter((i) => ["completed", "canceled"].includes(i.state.type)) };
-    return {
-      top: this.branchIssues.filter((i) => !["completed", "canceled"].includes(i.state.type)),
-      rest: this.active.filter((i) => !mine.has(i.identifier)),
-      done: this.done.filter((i) => !mine.has(i.identifier) || ["completed", "canceled"].includes(i.state.type)),
-    };
+    const isDone = (i) => ["completed", "canceled"].includes(i.state.type);
+    const seen = new Set(this.mentioned?.ids ?? []);
+    const once = (list) => list.filter((i) => !seen.has(i.identifier) && seen.add(i.identifier));
+    const top = once(this.branchIssues.filter((i) => !isDone(i)));
+    if (this.scope === "worktree") return { top, rest: [], done: once(this.branchIssues.filter(isDone)) };
+    const rest = once(this.active);
+    return { top, rest, done: once([...this.branchIssues.filter(isDone), ...this.done]) };
   }
 
   groups(items) {
@@ -392,7 +393,8 @@ export default class Linear extends View {
 
   renderList(t) {
     const { top, rest, done } = this.shown();
-    const count = top.length + rest.length;
+    const pinned = this.mentioned ? Object.values(this.mentioned.items).filter((i) => i && !i.missing && !["completed", "canceled"].includes(i.state.type)) : [];
+    const count = top.length + rest.length + pinned.length;
     const none = this.scope === "worktree" ? `No issue for ${this.branch ?? "this worktree"}` : "Nothing assigned to you";
     const empty = this.error || (this.loading && !this.me ? "Loading issues…" : none);
     const list = v_flex().id("linear-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).p(8).gap(6)
@@ -411,7 +413,7 @@ export default class Linear extends View {
           .child(svg(icon(this.showDone ? "chevron-down" : "chevron-right")).size(13))
           .child(`Done recently · ${done.length}`))
         .when(this.showDone, (e) => e.children(done.map((i) => this.doneRow(i, t)))));
-    const started = rest.filter((i) => i.state.type === "started").length + top.filter((i) => i.state.type === "started").length;
+    const started = [...pinned, ...top, ...rest].filter((i) => i.state.type === "started").length;
     return [
       h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(12).text_color(t.muted).child(`${count} active`))
